@@ -13,8 +13,11 @@ plus the revised Phase 7 (spec sections 56-67): scheduled cleanup, short-lived (
 video history, and real Google Cloud integration — Firestore, GCS, and Speech-to-Text are all
 wired up and verified end-to-end against the dedicated GCP project (`project-aa5a50e0-6519-47f7-b94`,
 `us-central1`). Local dev still works with zero GCP dependency (local in-memory fakes swap in
-automatically when `GOOGLE_CLOUD_PROJECT` isn't set — spec section 50). Cloud Run deployment
-(spec Phase 9) hasn't happened yet.
+automatically when `GOOGLE_CLOUD_PROJECT` isn't set — spec section 50).
+
+**Deployed** (spec Phase 9): Cloud Run, verified end-to-end including a real 25-image/1080p
+batch. Service URL: `https://collection-media-processor-1048022657751.us-central1.run.app`
+(currently unauthenticated — see "Deployment" below for the tradeoff and how to lock it down).
 
 ## Solution layout
 
@@ -130,7 +133,51 @@ Uploaded/generated media is written under `TEMP_MEDIA_ROOT` (default: `temp-medi
 git-ignored). There is no database and no permanent media archive — completed videos are only
 retained for a short (10-minute) history window (spec section 56). `IVideoHistoryRepository`/
 `IVideoObjectStore` keep this swappable (spec section 49/65 item 5): local fakes for dev/tests,
-real Firestore/GCS when `GOOGLE_CLOUD_PROJECT` is configured.
+real Firestore/GCS when `GOOGLE_CLOUD_PROJECT` is configured. Firestore TTL is enabled on
+`videoHistory.expiresAt` as the secondary safety net spec section 60 asks for — the app's own
+`CleanupBackgroundService` remains the primary, timely deletion path (Firestore TTL deletion
+timing isn't guaranteed to be prompt, and doesn't touch the GCS object at all).
+
+## Deployment
+
+Deployed to Cloud Run in `us-central1` via the repo's `Dockerfile` (Debian-based .NET 8 runtime
+image with `ffmpeg` and `fonts-dejavu-core` installed — no drawtext/fontconfig dependency needed
+per the note above). Build/push/deploy:
+
+```bash
+docker buildx build --platform linux/amd64 \
+  -t us-central1-docker.pkg.dev/project-aa5a50e0-6519-47f7-b94/collection-media-processor/api:vN \
+  --push .
+
+gcloud run deploy collection-media-processor \
+  --image=us-central1-docker.pkg.dev/project-aa5a50e0-6519-47f7-b94/collection-media-processor/api:vN \
+  --region=us-central1 \
+  --service-account=cmp-cloud-run@project-aa5a50e0-6519-47f7-b94.iam.gserviceaccount.com \
+  --set-env-vars="GOOGLE_CLOUD_PROJECT=project-aa5a50e0-6519-47f7-b94,GCS_BUCKET_NAME=project-aa5a50e0-6519-47f7-b94-temp-videos" \
+  --cpu=2 --memory=2Gi --no-cpu-throttling --min-instances=0 --max-instances=3 --timeout=300 \
+  --allow-unauthenticated
+```
+
+Notes on choices made here:
+
+- **`--platform linux/amd64` is required** when building on Apple Silicon — Cloud Run runs
+  x86_64, and a locally-built ARM64 image won't run there.
+- **`--no-cpu-throttling`** is not optional for this app: `POST /render` returns `202` and keeps
+  rendering in a background task after the response is sent. Without CPU always allocated,
+  Cloud Run may starve that background work once it considers the request "done".
+- **`--min-instances=0`** (scale-to-zero) was chosen over `--min-instances=1` to avoid a
+  continuous baseline cost, accepting a small risk that a render could theoretically be cut
+  short if the instance is recycled between the `202` and completion. Revisit under real load.
+- **`--allow-unauthenticated`** was a deliberate, explicit tradeoff to unblock Flutter
+  integration without building ID-token auth into a not-yet-built mobile client. The service
+  accepts uploads/renders/Speech-to-Text calls from anyone with the URL. Lock it down with
+  `gcloud run services update collection-media-processor --no-allow-unauthenticated` and give
+  the Flutter app a way to attach a Google-signed identity token before this goes further than
+  testing.
+- The runtime service account (`cmp-cloud-run`) has only `roles/datastore.user` (project-wide,
+  Firestore has no narrower grain) and `roles/storage.objectAdmin` scoped to just the one
+  temp-videos bucket — not broad Storage/Editor access. No dedicated IAM role is needed for
+  Speech-to-Text.
 
 ## Testing
 

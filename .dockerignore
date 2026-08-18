@@ -1,0 +1,8 @@
+**/bin/
+**/obj/
+temp-media/
+**/temp-media/
+.git/
+.github/
+*.md
+tests/
