@@ -1,0 +1,28 @@
+# .NET
+bin/
+obj/
+*.user
+
+# Temporary media workspace (never commit generated/uploaded media)
+temp-media/
+**/temp-media/
+
+# Secrets — never commit credentials
+*.env
+.env.*
+appsettings.*.local.json
+**/gcp-credentials*.json
+**/*service-account*.json
+
+# Flutter / Dart (added when Flutter app is scaffolded in a later phase)
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+*.iml
+
+# OS / editor
+.DS_Store
+.vs/
+.vscode/
+.idea/
