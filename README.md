@@ -16,8 +16,9 @@ wired up and verified end-to-end against the dedicated GCP project (`project-aa5
 automatically when `GOOGLE_CLOUD_PROJECT` isn't set — spec section 50).
 
 **Deployed** (spec Phase 9): Cloud Run, verified end-to-end including a real 25-image/1080p
-batch. Service URL: `https://collection-media-processor-1048022657751.us-central1.run.app`
-(currently unauthenticated — see "Deployment" below for the tradeoff and how to lock it down).
+batch. Service URL: `https://collection-media-processor-1048022657751.us-central1.run.app`.
+Locked down behind a required `X-Api-Key` header (see "Deployment" below) — the Flutter app
+will need this key to call the API.
 
 ## Solution layout
 
@@ -153,7 +154,7 @@ gcloud run deploy collection-media-processor \
   --image=us-central1-docker.pkg.dev/project-aa5a50e0-6519-47f7-b94/collection-media-processor/api:vN \
   --region=us-central1 \
   --service-account=cmp-cloud-run@project-aa5a50e0-6519-47f7-b94.iam.gserviceaccount.com \
-  --set-env-vars="GOOGLE_CLOUD_PROJECT=project-aa5a50e0-6519-47f7-b94,GCS_BUCKET_NAME=project-aa5a50e0-6519-47f7-b94-temp-videos" \
+  --set-env-vars="GOOGLE_CLOUD_PROJECT=project-aa5a50e0-6519-47f7-b94,GCS_BUCKET_NAME=project-aa5a50e0-6519-47f7-b94-temp-videos,API_KEY=<value>" \
   --cpu=2 --memory=2Gi --no-cpu-throttling --min-instances=0 --max-instances=3 --timeout=300 \
   --allow-unauthenticated
 ```
@@ -168,12 +169,14 @@ Notes on choices made here:
 - **`--min-instances=0`** (scale-to-zero) was chosen over `--min-instances=1` to avoid a
   continuous baseline cost, accepting a small risk that a render could theoretically be cut
   short if the instance is recycled between the `202` and completion. Revisit under real load.
-- **`--allow-unauthenticated`** was a deliberate, explicit tradeoff to unblock Flutter
-  integration without building ID-token auth into a not-yet-built mobile client. The service
-  accepts uploads/renders/Speech-to-Text calls from anyone with the URL. Lock it down with
-  `gcloud run services update collection-media-processor --no-allow-unauthenticated` and give
-  the Flutter app a way to attach a Google-signed identity token before this goes further than
-  testing.
+- **`--allow-unauthenticated` is intentional and safe here** — Cloud Run's own IAM layer stays
+  open (avoiding the need to build Google ID-token fetching into a not-yet-built Flutter app),
+  but the app itself requires a matching `X-Api-Key` header on every request except
+  `/api/health` (`Api/Middleware/ApiKeyMiddleware.cs`). `API_KEY` is a Cloud Run env var, never
+  committed to this repo. The Flutter app needs this key to call the API. Rotate it with
+  `gcloud run services update collection-media-processor --update-env-vars="API_KEY=<new value>"`.
+  The check is presence-based — a local dev run without `API_KEY` set stays fully open, exactly
+  as before (confirmed by the existing integration test suite, which never sets it).
 - The runtime service account (`cmp-cloud-run`) has only `roles/datastore.user` (project-wide,
   Firestore has no narrower grain) and `roles/storage.objectAdmin` scoped to just the one
   temp-videos bucket — not broad Storage/Editor access. No dedicated IAM role is needed for
