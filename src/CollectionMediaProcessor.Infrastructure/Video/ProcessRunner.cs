@@ -9,7 +9,8 @@ namespace CollectionMediaProcessor.Infrastructure.Video;
 /// </summary>
 internal static class ProcessRunner
 {
-    internal static async Task RunAsync(string fileName, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
+    internal static async Task RunAsync(
+        string fileName, IReadOnlyList<string> arguments, CancellationToken cancellationToken, TimeSpan? timeout = null)
     {
         var startInfo = new ProcessStartInfo
         {
@@ -41,11 +42,46 @@ internal static class ProcessRunner
         process.BeginErrorReadLine();
         process.BeginOutputReadLine();
 
-        await process.WaitForExitAsync(cancellationToken);
+        using var timeoutCts = timeout is { } t ? new CancellationTokenSource(t) : null;
+        using var linkedCts = timeoutCts is null
+            ? null
+            : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+        var effectiveToken = linkedCts?.Token ?? cancellationToken;
+
+        try
+        {
+            await process.WaitForExitAsync(effectiveToken);
+        }
+        catch (OperationCanceledException) when (timeoutCts?.IsCancellationRequested == true)
+        {
+            TryKill(process);
+            throw new InvalidOperationException(
+                $"'{fileName}' did not finish within {timeout}. This usually means a source file is corrupt or unreadable. Process killed.");
+        }
+        catch (OperationCanceledException)
+        {
+            TryKill(process);
+            throw;
+        }
 
         if (process.ExitCode != 0)
         {
             throw new InvalidOperationException($"'{fileName}' exited with code {process.ExitCode}.\n{stderr}");
+        }
+    }
+
+    private static void TryKill(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch
+        {
+            // Best-effort — the process may have exited between the check and the kill.
         }
     }
 }

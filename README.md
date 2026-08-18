@@ -9,11 +9,12 @@ requirements — that document is the source of truth for this build.
 Backend-only repo — Flutter lives in a separate repository (spec sections 5/6).
 
 Phases 1-4 complete (Backend Foundation, Image/Batch Backend, Price Parsing, FFmpeg Processor),
-plus the revised Phase 7 groundwork (spec sections 56-67): scheduled cleanup, short-lived
-(10-minute) video history with a local/in-memory Firestore-shaped abstraction, and full test
-coverage (unit + `WebApplicationFactory` integration tests + a real 25-image/1080p batch run).
-No GCP integration yet (by design; see spec section 2.1) — no Google Speech-to-Text, no real
-Firestore/GCS, no cloud deployment.
+plus the revised Phase 7 (spec sections 56-67): scheduled cleanup, short-lived (10-minute)
+video history, and real Google Cloud integration — Firestore, GCS, and Speech-to-Text are all
+wired up and verified end-to-end against the dedicated GCP project (`project-aa5a50e0-6519-47f7-b94`,
+`us-central1`). Local dev still works with zero GCP dependency (local in-memory fakes swap in
+automatically when `GOOGLE_CLOUD_PROJECT` isn't set — spec section 50). Cloud Run deployment
+(spec Phase 9) hasn't happened yet.
 
 ## Solution layout
 
@@ -43,6 +44,7 @@ PUT    /api/jobs/{jobId}/images/{imageId}
 DELETE /api/jobs/{jobId}/images/{imageId}
 POST   /api/jobs/{jobId}/render          # 202 Accepted, runs in the background
 GET    /api/jobs/{jobId}/result          # download while the job is still around
+POST   /api/jobs/{jobId}/images/{imageId}/speech-price   # audio in, parsed price out
 
 GET    /api/history                      # non-expired completed videos only
 GET    /api/history/{jobId}
@@ -95,23 +97,40 @@ VIDEO_HEIGHT
 VIDEO_FPS
 DEFAULT_IMAGE_DURATION_SECONDS
 FFMPEG_PATH
+FFMPEG_TIMEOUT_SECONDS
 HISTORY_RETENTION_MINUTES
 CLEANUP_INTERVAL_SECONDS
 ```
 
-`GOOGLE_CLOUD_PROJECT` / `GOOGLE_APPLICATION_CREDENTIALS` are reserved for a later phase —
-GCP is intentionally not wired up yet. No secrets are committed to this repo.
+## GCP configuration (optional — falls back to local fakes when unset)
+
+```
+GOOGLE_CLOUD_PROJECT   # e.g. project-aa5a50e0-6519-47f7-b94 — presence of this is the switch
+GCS_BUCKET_NAME        # e.g. project-aa5a50e0-6519-47f7-b94-temp-videos
+```
+
+When `GOOGLE_CLOUD_PROJECT` is set, the app uses real Firestore (`videoHistory` collection),
+real GCS (objects under `temporary-videos/{jobId}/...` in the configured bucket), and real
+Google Cloud Speech-to-Text. When it's unset, `InMemoryVideoHistoryRepository`,
+`LocalVideoObjectStore`, and `NotConfiguredSpeechToTextService` are used instead — everything
+except voice price entry still works locally with zero GCP dependency (spec section 50).
+
+Authentication is via Application Default Credentials (`gcloud auth application-default login`,
+then `gcloud auth application-default set-quota-project <project-id>` — the quota project step
+is easy to miss and causes a `PermissionDenied` on Speech-to-Text specifically). No service
+account key files are used or should ever be committed — see `.gitignore`.
+
+**No secrets are committed to this repo.** No `GOOGLE_APPLICATION_CREDENTIALS` key file is used
+locally (ADC handles it); a real deployment (Cloud Run) would instead use the service's
+attached service account — still no key file.
 
 ## Media storage & history
 
 Uploaded/generated media is written under `TEMP_MEDIA_ROOT` (default: `temp-media/`,
-git-ignored). There is no database and no permanent media archive in V1 — completed videos
-are only retained for a short (10-minute) history window (spec section 56), tracked today by
-`InMemoryVideoHistoryRepository`. In production this becomes Firestore (`videoHistory`
-collection) and `LocalVideoObjectStore` becomes a GCS-backed store — both are already isolated
-behind `IVideoHistoryRepository`/`IVideoObjectStore` so swapping them in later doesn't touch
-calling code (spec section 49/65 item 5). Neither will happen until the owner supplies a new,
-dedicated GCP project.
+git-ignored). There is no database and no permanent media archive — completed videos are only
+retained for a short (10-minute) history window (spec section 56). `IVideoHistoryRepository`/
+`IVideoObjectStore` keep this swappable (spec section 49/65 item 5): local fakes for dev/tests,
+real Firestore/GCS when `GOOGLE_CLOUD_PROJECT` is configured.
 
 ## Testing
 

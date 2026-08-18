@@ -30,4 +30,7 @@ public sealed class MediaProcessingOptions
 
     /// <summary>Orphaned workspace age threshold for the periodic safety-net sweep.</summary>
     public int OrphanedWorkspaceMaxAgeHours { get; set; } = 1;
+
+    /// <summary>Per-ffmpeg-invocation timeout — guards against a hang on a corrupt/unreadable source file.</summary>
+    public int FfmpegTimeoutSeconds { get; set; } = 120;
 }

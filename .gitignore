@@ -11,8 +11,13 @@ temp-media/
 *.env
 .env.*
 appsettings.*.local.json
+appsettings.Production.json
 **/gcp-credentials*.json
 **/*service-account*.json
+**/application_default_credentials.json
+*.pem
+*.pfx
+*.key
 
 # Flutter / Dart (added when Flutter app is scaffolded in a later phase)
 .dart_tool/

@@ -95,7 +95,8 @@ public sealed class FfmpegVideoProcessor(
     private async Task RunFfmpegAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
     {
         logger.LogInformation("Running ffmpeg {Arguments}", string.Join(' ', arguments));
-        await ProcessRunner.RunAsync(options.Value.FfmpegPath, arguments, cancellationToken);
+        var timeout = TimeSpan.FromSeconds(Math.Max(5, options.Value.FfmpegTimeoutSeconds));
+        await ProcessRunner.RunAsync(options.Value.FfmpegPath, arguments, cancellationToken, timeout);
     }
 
     private static List<string> BuildSegmentArgs(
