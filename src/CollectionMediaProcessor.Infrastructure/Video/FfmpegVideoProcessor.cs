@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Threading;
 using CollectionMediaProcessor.Application.Common;
 using CollectionMediaProcessor.Application.Configuration;
 using CollectionMediaProcessor.Application.Media;
@@ -33,40 +34,56 @@ public sealed class FfmpegVideoProcessor(
         }
 
         var opts = options.Value;
-        var segmentFileNames = new List<string>();
+
+        // Pre-sized so concurrent completions (which may finish out of order) still land in
+        // the right slot — the concat step below depends on segment order matching image order.
+        var segmentFileNames = new string[orderedImages.Count];
+        var completedCount = 0;
+
+        var cpuCount = Math.Max(1, Environment.ProcessorCount);
+        var maxConcurrency = opts.MaxConcurrentRenderSegments > 0
+            ? opts.MaxConcurrentRenderSegments
+            : cpuCount;
+
+        // Divide available cores across concurrent processes so total thread usage matches
+        // CPU count instead of each process independently trying to use all of them.
+        var threadsPerProcess = Math.Max(1, cpuCount / maxConcurrency);
 
         try
         {
-            for (var i = 0; i < orderedImages.Count; i++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var image = orderedImages[i];
-
-                var sourcePath = mediaStore.GetFilePath(job.JobId, image.StoredFileName);
-                var segmentFileName = $"segment_{i:0000}.mp4";
-                var segmentPath = mediaStore.GetFilePath(job.JobId, segmentFileName);
-
-                string? overlayPath = null;
-                if (!string.IsNullOrWhiteSpace(image.DisplayText))
+            await Parallel.ForEachAsync(
+                Enumerable.Range(0, orderedImages.Count),
+                new ParallelOptions { MaxDegreeOfParallelism = maxConcurrency, CancellationToken = cancellationToken },
+                async (i, ct) =>
                 {
-                    var overlayBytes = overlayRenderer.RenderOverlayPng(
-                        opts.VideoWidth, opts.VideoHeight, image.DisplayText,
-                        image.PositionX, image.PositionY, image.FontSize, image.TextColor, image.FontWeight);
+                    var image = orderedImages[i];
 
-                    var overlayFileName = $"overlay_{i:0000}.png";
-                    await using (var overlayStream = new MemoryStream(overlayBytes))
+                    var sourcePath = mediaStore.GetFilePath(job.JobId, image.StoredFileName);
+                    var segmentFileName = $"segment_{i:0000}.mp4";
+                    var segmentPath = mediaStore.GetFilePath(job.JobId, segmentFileName);
+
+                    string? overlayPath = null;
+                    if (!string.IsNullOrWhiteSpace(image.DisplayText))
                     {
-                        await mediaStore.SaveFileAsync(job.JobId, overlayFileName, overlayStream, cancellationToken);
+                        var overlayBytes = overlayRenderer.RenderOverlayPng(
+                            opts.VideoWidth, opts.VideoHeight, image.DisplayText,
+                            image.PositionX, image.PositionY, image.FontSize, image.TextColor, image.FontWeight);
+
+                        var overlayFileName = $"overlay_{i:0000}.png";
+                        await using (var overlayStream = new MemoryStream(overlayBytes))
+                        {
+                            await mediaStore.SaveFileAsync(job.JobId, overlayFileName, overlayStream, ct);
+                        }
+
+                        overlayPath = mediaStore.GetFilePath(job.JobId, overlayFileName);
                     }
 
-                    overlayPath = mediaStore.GetFilePath(job.JobId, overlayFileName);
-                }
+                    await RunFfmpegAsync(BuildSegmentArgs(opts, sourcePath, overlayPath, segmentPath, threadsPerProcess), ct);
 
-                await RunFfmpegAsync(BuildSegmentArgs(opts, sourcePath, overlayPath, segmentPath), cancellationToken);
-
-                segmentFileNames.Add(segmentFileName);
-                progress?.Report((int)((i + 1) / (double)orderedImages.Count * 90));
-            }
+                    segmentFileNames[i] = segmentFileName;
+                    var done = Interlocked.Increment(ref completedCount);
+                    progress?.Report((int)(done / (double)orderedImages.Count * 90));
+                });
 
             var concatListFileName = "concat_list.txt";
             var concatListContent = BuildConcatListContent(segmentFileNames);
@@ -87,8 +104,11 @@ public sealed class FfmpegVideoProcessor(
         }
         catch (Exception ex) when (ex is not ValidationException and not OperationCanceledException)
         {
+            // Parallel.ForEachAsync wraps per-segment failures in AggregateException even for
+            // a single failing segment — unwrap so the VideoProcessingException message stays clean.
+            var effective = ex is AggregateException { InnerExceptions.Count: 1 } agg ? agg.InnerException! : ex;
             logger.LogError(ex, "Video rendering failed for job {JobId}", job.JobId);
-            throw new VideoProcessingException(ex.Message);
+            throw new VideoProcessingException(effective.Message);
         }
     }
 
@@ -100,7 +120,7 @@ public sealed class FfmpegVideoProcessor(
     }
 
     private static List<string> BuildSegmentArgs(
-        MediaProcessingOptions opts, string sourcePath, string? overlayPath, string segmentPath)
+        MediaProcessingOptions opts, string sourcePath, string? overlayPath, string segmentPath, int threadsPerProcess)
     {
         var width = opts.VideoWidth;
         var height = opts.VideoHeight;
@@ -129,6 +149,11 @@ public sealed class FfmpegVideoProcessor(
             "-c:v", "libx264",
             "-preset", "medium",
             "-crf", "18",
+            // libx264 auto-multithreads by default; since segments already render concurrently
+            // (one process per available CPU), each process is pinned to one thread here to
+            // avoid oversubscribing the CPU — otherwise N concurrent auto-threaded encodes
+            // fight each other instead of giving a clean speedup.
+            "-threads", threadsPerProcess.ToString(CultureInfo.InvariantCulture),
             "-an",
             segmentPath,
         ]);

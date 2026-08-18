@@ -61,6 +61,14 @@ A completed video is retained in history for `HistoryRetentionMinutes` (default 
 the job's temporary workspace, and the history record together — idempotently, tolerating any
 one of those already being gone.
 
+Per-image segments render **concurrently** (bounded by CPU count, `MaxConcurrentRenderSegments`
+to override), each `ffmpeg` process pinned to one thread via `-threads` so N concurrent
+processes use N threads total instead of each auto-multithreading and oversubscribing the CPU.
+Cut a real 25-image/1080p batch from 76s to 44s on 2 vCPUs. This needs headroom above the naive
+"1 encode's worth" of memory — deployed at 4Gi after hitting an OOM kill at 2Gi with 2 concurrent
+1080p encodes (see git history for the incident). If you raise `MaxConcurrentRenderSegments` or
+`VideoWidth`/`VideoHeight`, watch Cloud Run's memory metrics before assuming 4Gi still covers it.
+
 ## Requirements
 
 - .NET 8 SDK
@@ -102,6 +110,7 @@ VIDEO_FPS
 DEFAULT_IMAGE_DURATION_SECONDS
 FFMPEG_PATH
 FFMPEG_TIMEOUT_SECONDS
+MAX_CONCURRENT_RENDER_SEGMENTS
 HISTORY_RETENTION_MINUTES
 CLEANUP_INTERVAL_SECONDS
 ```
@@ -155,7 +164,7 @@ gcloud run deploy collection-media-processor \
   --region=us-central1 \
   --service-account=cmp-cloud-run@project-aa5a50e0-6519-47f7-b94.iam.gserviceaccount.com \
   --set-env-vars="GOOGLE_CLOUD_PROJECT=project-aa5a50e0-6519-47f7-b94,GCS_BUCKET_NAME=project-aa5a50e0-6519-47f7-b94-temp-videos,API_KEY=<value>" \
-  --cpu=2 --memory=2Gi --no-cpu-throttling --min-instances=0 --max-instances=3 --timeout=300 \
+  --cpu=2 --memory=4Gi --no-cpu-throttling --min-instances=0 --max-instances=2 --timeout=300 \
   --allow-unauthenticated
 ```
 
@@ -166,9 +175,13 @@ Notes on choices made here:
 - **`--no-cpu-throttling`** is not optional for this app: `POST /render` returns `202` and keeps
   rendering in a background task after the response is sent. Without CPU always allocated,
   Cloud Run may starve that background work once it considers the request "done".
+- **`--memory=4Gi`** — needed for concurrent segment rendering (see the History section above);
+  2Gi triggered a real OOM kill under 2 concurrent 1080p encodes.
 - **`--min-instances=0`** (scale-to-zero) was chosen over `--min-instances=1` to avoid a
   continuous baseline cost, accepting a small risk that a render could theoretically be cut
   short if the instance is recycled between the `202` and completion. Revisit under real load.
+- **`--max-instances=2`** — right-sized for a 2-person home-business tool; no need for Cloud
+  Run's default higher headroom when concurrent usage will realistically never exceed 2.
 - **`--allow-unauthenticated` is intentional and safe here** — Cloud Run's own IAM layer stays
   open (avoiding the need to build Google ID-token fetching into a not-yet-built Flutter app),
   but the app itself requires a matching `X-Api-Key` header on every request except

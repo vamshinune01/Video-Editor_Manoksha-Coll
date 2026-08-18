@@ -50,6 +50,7 @@ builder.Services.PostConfigure<MediaProcessingOptions>(options =>
     options.HistoryRetentionMinutes = TryParseInt(config["HISTORY_RETENTION_MINUTES"]) ?? options.HistoryRetentionMinutes;
     options.CleanupIntervalSeconds = TryParseInt(config["CLEANUP_INTERVAL_SECONDS"]) ?? options.CleanupIntervalSeconds;
     options.FfmpegTimeoutSeconds = TryParseInt(config["FFMPEG_TIMEOUT_SECONDS"]) ?? options.FfmpegTimeoutSeconds;
+    options.MaxConcurrentRenderSegments = TryParseInt(config["MAX_CONCURRENT_RENDER_SEGMENTS"]) ?? options.MaxConcurrentRenderSegments;
 
     static int? TryParseInt(string? value) => int.TryParse(value, out var parsed) ? parsed : null;
 });

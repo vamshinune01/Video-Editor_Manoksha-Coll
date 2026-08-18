@@ -33,4 +33,7 @@ public sealed class MediaProcessingOptions
 
     /// <summary>Per-ffmpeg-invocation timeout — guards against a hang on a corrupt/unreadable source file.</summary>
     public int FfmpegTimeoutSeconds { get; set; } = 120;
+
+    /// <summary>Max concurrent per-image segment renders. 0 = use the container's CPU count.</summary>
+    public int MaxConcurrentRenderSegments { get; set; } = 0;
 }
