@@ -1,4 +1,5 @@
 using CollectionMediaProcessor.Api.Contracts;
+using CollectionMediaProcessor.Api.Streaming;
 using CollectionMediaProcessor.Application.Common;
 using CollectionMediaProcessor.Application.History;
 using CollectionMediaProcessor.Domain.Entities;
@@ -41,7 +42,7 @@ public sealed class HistoryController(
     {
         var record = await GetActiveOrThrowAsync(jobId, cancellationToken);
         var stream = await videoObjectStore.OpenAsync(jobId, record.OutputObject, cancellationToken);
-        return File(stream, "video/mp4", "collection-batch.mp4");
+        return File(new ChunkedDownloadStream(stream), "video/mp4", "collection-batch.mp4");
     }
 
     [HttpDelete("{jobId}")]

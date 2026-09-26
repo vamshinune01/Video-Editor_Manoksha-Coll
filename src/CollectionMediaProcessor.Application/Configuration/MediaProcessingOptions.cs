@@ -10,9 +10,19 @@ public sealed class MediaProcessingOptions
 
     public int MaxImageSizeMb { get; set; } = 25;
 
-    public int VideoWidth { get; set; } = 1920;
+    /// <summary>Higher than <see cref="MaxImageSizeMb"/> since even a short, trimmed clip is
+    /// far larger than a photo — a 20-second 1080p phone recording routinely runs 50-150MB.</summary>
+    public int MaxVideoSizeMb { get; set; } = 300;
 
-    public int VideoHeight { get; set; } = 1080;
+    /// <summary>
+    /// Portrait 1080x1920 (9:16) — the standard short-form frame for Instagram Reels, YouTube
+    /// Shorts, and WhatsApp Status, and a match for how these collection clips are actually
+    /// shot (phone held upright). A landscape canvas here would pillarbox that vertical
+    /// footage with black bars on both sides.
+    /// </summary>
+    public int VideoWidth { get; set; } = 1080;
+
+    public int VideoHeight { get; set; } = 1920;
 
     public int VideoFps { get; set; } = 30;
 

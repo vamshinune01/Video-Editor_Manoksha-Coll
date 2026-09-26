@@ -54,7 +54,7 @@ public sealed class JobsApiIntegrationTests : IClassFixture<CollectionMediaProce
         updateResponse.EnsureSuccessStatusCode();
 
         var updated = await updateResponse.Content.ReadFromJsonAsync<ImageResponse>();
-        Assert.Equal("$350 + Shipping", updated!.DisplayText);
+        Assert.Equal("₹350 + Shipping", updated!.DisplayText);
         Assert.Equal(350, updated.PriceValue);
     }
 

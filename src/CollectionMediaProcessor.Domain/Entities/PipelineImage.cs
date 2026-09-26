@@ -28,11 +28,25 @@ public sealed class PipelineImage
 
     public double PositionY { get; set; } = 0.85;
 
-    public double FontSize { get; set; } = 48;
+    public double FontSize { get; set; } = 80;
 
-    public string TextColor { get; set; } = "#FFFFFF";
+    public string TextColor { get; set; } = "#000000";
+
+    /// <summary>Solid price-tag backdrop behind the text. Null means no background (plain
+    /// text over the video, the original look).</summary>
+    public string? BackgroundColor { get; set; } = "#FFDE59";
 
     public string FontWeight { get; set; } = "bold";
 
     public PipelineImageStatus Status { get; set; } = PipelineImageStatus.Pending;
+
+    /// <summary>Whether this item is a video clip rather than a photo.</summary>
+    public bool IsVideo { get; init; }
+
+    /// <summary>Trim window within the source video, in seconds — null for photos. The render
+    /// step speeds this window up to fill the fixed segment duration rather than cutting any
+    /// of it away (preserves full clip coverage, just plays faster).</summary>
+    public double? TrimStartSeconds { get; set; }
+
+    public double? TrimEndSeconds { get; set; }
 }

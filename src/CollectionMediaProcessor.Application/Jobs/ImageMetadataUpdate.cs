@@ -15,6 +15,9 @@ public sealed record ImageMetadataUpdate(
     double? PositionY = null,
     double? FontSize = null,
     string? TextColor = null,
+    string? BackgroundColor = null,
     string? FontWeight = null,
     int? Order = null,
-    PipelineImageStatus? Status = null);
+    PipelineImageStatus? Status = null,
+    double? TrimStartSeconds = null,
+    double? TrimEndSeconds = null);

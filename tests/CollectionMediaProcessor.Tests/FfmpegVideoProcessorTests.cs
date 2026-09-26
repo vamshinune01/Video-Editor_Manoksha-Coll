@@ -89,6 +89,93 @@ public sealed class FfmpegVideoProcessorTests : IDisposable
         Assert.InRange(duration, 1.8, 2.5); // 2 images x 1 second, allow encoder rounding
     }
 
+    [Fact]
+    public async Task RenderAsync_VideoClip_SpeedsUpTrimmedWindowToFitSegmentDuration()
+    {
+        if (!IsAvailable("ffmpeg") || !IsAvailable("ffprobe"))
+        {
+            return;
+        }
+
+        var options = Options.Create(new MediaProcessingOptions
+        {
+            TempMediaRoot = _root,
+            VideoWidth = 320,
+            VideoHeight = 180,
+            VideoFps = 24,
+            DefaultImageDurationSeconds = 2,
+        });
+
+        var mediaStore = new LocalTemporaryMediaStore(options, NullLogger<LocalTemporaryMediaStore>.Instance);
+        var overlayRenderer = new OverlayRenderer();
+        var processor = new FfmpegVideoProcessor(mediaStore, overlayRenderer, options, NullLogger<FfmpegVideoProcessor>.Instance);
+
+        var jobId = "test-job-video";
+        await mediaStore.CreateWorkspaceAsync(jobId);
+
+        // A synthetic 6-second source clip — a real trimmed/sped-up window (0-6s trimmed to
+        // the full 2s target segment, a 3x speed-up), not just a pass-through.
+        var videoFileName = await GenerateTestClipAsync(mediaStore, jobId, "clip.mp4", seconds: 6);
+
+        var job = new ProcessingJob
+        {
+            JobId = jobId,
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            TemporaryWorkspace = jobId,
+        };
+        job.Images.Add(new PipelineImage
+        {
+            ImageId = "vid-1",
+            StoredFileName = videoFileName,
+            OriginalFileName = "clip.mp4",
+            Order = 0,
+            DisplayText = "₹250 + Shipping",
+            Status = PipelineImageStatus.Completed,
+            IsVideo = true,
+            TrimStartSeconds = 0,
+            TrimEndSeconds = 6,
+        });
+
+        var outputFileName = await processor.RenderAsync(job);
+        var outputPath = mediaStore.GetFilePath(jobId, outputFileName);
+        Assert.True(File.Exists(outputPath));
+
+        var (width, height, duration) = await ProbeAsync(outputPath);
+        Assert.Equal(320, width);
+        Assert.Equal(180, height);
+        // The whole 6-second source should now play back in ~2 seconds, not the original 6 —
+        // proving the window was sped up rather than merely trimmed or passed through.
+        Assert.InRange(duration, 1.7, 2.4);
+    }
+
+    private static async Task<string> GenerateTestClipAsync(LocalTemporaryMediaStore mediaStore, string jobId, string fileName, int seconds)
+    {
+        var tempPath = Path.Combine(Path.GetTempPath(), $"cmp-testclip-{Guid.NewGuid()}.mp4");
+        var startInfo = new ProcessStartInfo("ffmpeg")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var arg in new[]
+                 {
+                     "-y", "-f", "lavfi", "-i", $"testsrc=duration={seconds}:size=320x180:rate=24",
+                     "-pix_fmt", "yuv420p", tempPath,
+                 })
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+
+        using var process = Process.Start(startInfo)!;
+        await process.WaitForExitAsync();
+
+        await using var stream = File.OpenRead(tempPath);
+        var stored = await mediaStore.SaveFileAsync(jobId, fileName, stream);
+        File.Delete(tempPath);
+        return stored;
+    }
+
     private static async Task<string> SaveTestImageAsync(LocalTemporaryMediaStore mediaStore, string jobId, string fileName, SKColor color)
     {
         using var bitmap = new SKBitmap(400, 300);

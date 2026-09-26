@@ -1,4 +1,5 @@
 using CollectionMediaProcessor.Api.Contracts;
+using CollectionMediaProcessor.Api.Streaming;
 using CollectionMediaProcessor.Application.Common;
 using CollectionMediaProcessor.Application.Configuration;
 using CollectionMediaProcessor.Application.History;
@@ -47,7 +48,7 @@ public sealed class JobsController(
     }
 
     [HttpPost("{jobId}/images")]
-    [RequestSizeLimit(50 * 1024 * 1024)]
+    [RequestSizeLimit(300 * 1024 * 1024)]
     public async Task<ActionResult<ImageResponse>> UploadImage(string jobId, IFormFile? file, CancellationToken cancellationToken)
     {
         if (file is null || file.Length == 0)
@@ -86,9 +87,12 @@ public sealed class JobsController(
             request.PositionY,
             request.FontSize,
             request.TextColor,
+            request.BackgroundColor,
             request.FontWeight,
             request.Order,
-            status);
+            status,
+            request.TrimStartSeconds,
+            request.TrimEndSeconds);
 
         var image = await jobManager.UpdateImageMetadataAsync(jobId, imageId, update, cancellationToken);
         return Ok(ImageResponse.From(image));
@@ -162,6 +166,6 @@ public sealed class JobsController(
         }
 
         var stream = await mediaStore.OpenFileAsync(jobId, job.OutputFile, cancellationToken);
-        return File(stream, "video/mp4", "collection-batch.mp4");
+        return File(new ChunkedDownloadStream(stream), "video/mp4", "collection-batch.mp4");
     }
 }

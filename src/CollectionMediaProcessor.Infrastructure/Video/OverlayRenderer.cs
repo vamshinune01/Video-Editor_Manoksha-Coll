@@ -23,6 +23,7 @@ public sealed partial class OverlayRenderer
         double positionY,
         double fontSize,
         string textColorHex,
+        string? backgroundColorHex,
         string fontWeight)
     {
         if (canvasWidth <= 0 || canvasHeight <= 0)
@@ -56,6 +57,22 @@ public sealed partial class OverlayRenderer
             var anchorY = (float)Math.Clamp(positionY, 0, 1) * canvasHeight;
             var drawX = anchorX - bounds.MidX;
             var drawY = anchorY - bounds.MidY;
+
+            if (!string.IsNullOrWhiteSpace(backgroundColorHex))
+            {
+                // Price-tag backdrop, sized to the measured glyph bounds plus padding that
+                // scales with font size so the tag looks proportional at any text size.
+                var paddingX = clampedFontSize * 0.45f;
+                var paddingY = clampedFontSize * 0.3f;
+                var tagRect = new SKRect(
+                    drawX + bounds.Left - paddingX,
+                    drawY + bounds.Top - paddingY,
+                    drawX + bounds.Right + paddingX,
+                    drawY + bounds.Bottom + paddingY);
+                using var backgroundPaint = new SKPaint { Color = ParseColor(backgroundColorHex), IsAntialias = true };
+                var cornerRadius = clampedFontSize * 0.12f;
+                canvas.DrawRoundRect(tagRect, cornerRadius, cornerRadius, backgroundPaint);
+            }
 
             canvas.DrawText(text, drawX, drawY, SKTextAlign.Left, font, paint);
         }

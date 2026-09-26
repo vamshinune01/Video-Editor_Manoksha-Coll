@@ -70,7 +70,13 @@ public sealed partial class PriceParser : IPriceParser
     [GeneratedRegex(@"\bshipping\b")]
     private static partial Regex ShippingWordRegex();
 
-    [GeneratedRegex(@"\$?\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)")]
+    // The comma-grouped branch requires at least one ",ddd" group (`+`, not `*`): with `*`,
+    // "1099" (no comma) would match the first branch as just "109" — regex alternation takes
+    // the first branch that matches at all, not the one that consumes the most input, so a
+    // plain 4+-digit run got silently truncated to its first three digits before ever reaching
+    // the `\d+` fallback. Requiring `+` here forces genuinely comma-free digit runs to fall
+    // through to that fallback instead.
+    [GeneratedRegex(@"[$₹]?\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)")]
     private static partial Regex NumericRegex();
 
     [GeneratedRegex(@"[^a-z]+")]

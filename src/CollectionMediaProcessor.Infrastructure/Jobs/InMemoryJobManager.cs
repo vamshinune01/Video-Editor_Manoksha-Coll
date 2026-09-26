@@ -59,16 +59,19 @@ public sealed class InMemoryJobManager(
             throw new BatchLimitExceededException(options.Value.MaxBatchImages);
         }
 
-        var sizeCheck = imageValidator.ValidateSize(contentLength);
-        if (!sizeCheck.IsValid)
-        {
-            throw new InvalidImageException(sizeCheck.Error!);
-        }
-
+        // Content is sniffed before the size check so the size limit applied matches what the
+        // bytes actually are (video gets the much larger MaxVideoSizeMb) rather than the photo
+        // limit regardless of type.
         var contentCheck = await imageValidator.ValidateContentAsync(content, cancellationToken);
         if (!contentCheck.IsValid)
         {
             throw new InvalidImageException(contentCheck.Error!);
+        }
+
+        var sizeCheck = imageValidator.ValidateSize(contentLength, contentCheck.IsVideo);
+        if (!sizeCheck.IsValid)
+        {
+            throw new InvalidImageException(sizeCheck.Error!);
         }
 
         var imageId = Guid.NewGuid().ToString("N");
@@ -82,6 +85,7 @@ public sealed class InMemoryJobManager(
             OriginalFileName = Path.GetFileName(originalFileName),
             Order = job.Images.Count,
             Status = PipelineImageStatus.Pending,
+            IsVideo = contentCheck.IsVideo,
         };
 
         lock (job)
@@ -127,9 +131,12 @@ public sealed class InMemoryJobManager(
             if (update.PositionY.HasValue) image.PositionY = Math.Clamp(update.PositionY.Value, 0.0, 1.0);
             if (update.FontSize.HasValue) image.FontSize = update.FontSize.Value;
             if (update.TextColor is not null) image.TextColor = update.TextColor;
+            if (update.BackgroundColor is not null) image.BackgroundColor = update.BackgroundColor;
             if (update.FontWeight is not null) image.FontWeight = update.FontWeight;
             if (update.Order.HasValue) image.Order = update.Order.Value;
             if (update.Status.HasValue) image.Status = update.Status.Value;
+            if (update.TrimStartSeconds.HasValue) image.TrimStartSeconds = Math.Max(0, update.TrimStartSeconds.Value);
+            if (update.TrimEndSeconds.HasValue) image.TrimEndSeconds = update.TrimEndSeconds.Value;
 
             job.UpdatedAt = DateTimeOffset.UtcNow;
             return Task.FromResult(image);

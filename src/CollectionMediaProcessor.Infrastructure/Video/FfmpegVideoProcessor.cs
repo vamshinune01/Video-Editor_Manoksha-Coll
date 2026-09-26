@@ -67,7 +67,8 @@ public sealed class FfmpegVideoProcessor(
                     {
                         var overlayBytes = overlayRenderer.RenderOverlayPng(
                             opts.VideoWidth, opts.VideoHeight, image.DisplayText,
-                            image.PositionX, image.PositionY, image.FontSize, image.TextColor, image.FontWeight);
+                            image.PositionX, image.PositionY, image.FontSize, image.TextColor,
+                            image.BackgroundColor, image.FontWeight);
 
                         var overlayFileName = $"overlay_{i:0000}.png";
                         await using (var overlayStream = new MemoryStream(overlayBytes))
@@ -78,7 +79,12 @@ public sealed class FfmpegVideoProcessor(
                         overlayPath = mediaStore.GetFilePath(job.JobId, overlayFileName);
                     }
 
-                    await RunFfmpegAsync(BuildSegmentArgs(opts, sourcePath, overlayPath, segmentPath, threadsPerProcess), ct);
+                    var args = image.IsVideo
+                        ? BuildVideoSegmentArgs(
+                            opts, sourcePath, overlayPath, segmentPath, threadsPerProcess,
+                            image.TrimStartSeconds ?? 0, image.TrimEndSeconds ?? opts.DefaultImageDurationSeconds)
+                        : BuildSegmentArgs(opts, sourcePath, overlayPath, segmentPath, threadsPerProcess);
+                    await RunFfmpegAsync(args, ct);
 
                     segmentFileNames[i] = segmentFileName;
                     var done = Interlocked.Increment(ref completedCount);
@@ -153,6 +159,71 @@ public sealed class FfmpegVideoProcessor(
             // (one process per available CPU), each process is pinned to one thread here to
             // avoid oversubscribing the CPU — otherwise N concurrent auto-threaded encodes
             // fight each other instead of giving a clean speedup.
+            "-threads", threadsPerProcess.ToString(CultureInfo.InvariantCulture),
+            "-an",
+            segmentPath,
+        ]);
+
+        return args;
+    }
+
+    /// <summary>
+    /// Builds a segment from a video clip instead of a still image: the trimmed [start, end)
+    /// window is read from the source (nothing outside it is touched) and sped up via
+    /// <c>setpts</c> so the whole window fits the fixed segment duration — the same footage
+    /// plays faster rather than any of it being cut away.
+    /// </summary>
+    private static List<string> BuildVideoSegmentArgs(
+        MediaProcessingOptions opts, string sourcePath, string? overlayPath, string segmentPath,
+        int threadsPerProcess, double trimStartSeconds, double trimEndSeconds)
+    {
+        var width = opts.VideoWidth;
+        var height = opts.VideoHeight;
+        var scalePad = FormattableString.Invariant(
+            $"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1");
+        var targetDuration = opts.DefaultImageDurationSeconds;
+        var fps = opts.VideoFps.ToString(CultureInfo.InvariantCulture);
+
+        // Guards against a degenerate near-zero window producing an absurd (or divide-by-zero)
+        // speed multiplier — the client's trim UI enforces a sane minimum, but the render step
+        // shouldn't trust that unconditionally.
+        var trimmedDuration = Math.Max(0.1, trimEndSeconds - trimStartSeconds);
+        var ptsMultiplier = (targetDuration / trimmedDuration).ToString("0.######", CultureInfo.InvariantCulture);
+
+        var args = new List<string>
+        {
+            "-y",
+            "-ss", trimStartSeconds.ToString(CultureInfo.InvariantCulture),
+            "-i", sourcePath,
+            "-t", trimmedDuration.ToString(CultureInfo.InvariantCulture),
+        };
+
+        var speedAndScale = FormattableString.Invariant($"[0:v]setpts={ptsMultiplier}*PTS,{scalePad}[bg]");
+
+        string outputLabel;
+        if (overlayPath is not null)
+        {
+            args.AddRange(["-loop", "1", "-i", overlayPath]);
+            args.AddRange(["-filter_complex", $"{speedAndScale};[bg][1:v]overlay=0:0:format=auto[outv]"]);
+            outputLabel = "[outv]";
+        }
+        else
+        {
+            args.AddRange(["-filter_complex", speedAndScale]);
+            outputLabel = "[bg]";
+        }
+
+        args.AddRange([
+            "-map", outputLabel,
+            // Output-side cap: the input-side "-t" above already bounds how much source is
+            // read, but this guards against rounding drift in the speed-up putting the encoded
+            // output a frame or two past the target — segments must match exactly for concat.
+            "-t", targetDuration.ToString(CultureInfo.InvariantCulture),
+            "-r", fps,
+            "-pix_fmt", "yuv420p",
+            "-c:v", "libx264",
+            "-preset", "medium",
+            "-crf", "18",
             "-threads", threadsPerProcess.ToString(CultureInfo.InvariantCulture),
             "-an",
             segmentPath,

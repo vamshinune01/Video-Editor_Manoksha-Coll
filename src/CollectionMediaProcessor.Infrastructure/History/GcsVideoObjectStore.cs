@@ -2,6 +2,7 @@ using CollectionMediaProcessor.Application.History;
 using CollectionMediaProcessor.Application.Media;
 using Google;
 using Google.Cloud.Storage.V1;
+using System.IO.Pipelines;
 using System.Net;
 
 namespace CollectionMediaProcessor.Infrastructure.History;
@@ -24,12 +25,31 @@ public sealed class GcsVideoObjectStore(StorageClient storageClient, string buck
         return objectName;
     }
 
-    public async Task<Stream> OpenAsync(string jobId, string objectRef, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Streams the object straight through instead of buffering it into memory first: a
+    /// background task pulls from GCS into one end of an in-process pipe while the HTTP
+    /// response reads from the other end as bytes arrive, so the download from GCS and the
+    /// upload to the client happen concurrently rather than one waiting on the other.
+    /// </summary>
+    public Task<Stream> OpenAsync(string jobId, string objectRef, CancellationToken cancellationToken = default)
     {
-        var buffer = new MemoryStream();
-        await storageClient.DownloadObjectAsync(bucketName, objectRef, buffer, cancellationToken: cancellationToken);
-        buffer.Position = 0;
-        return buffer;
+        var pipe = new Pipe();
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await storageClient.DownloadObjectAsync(
+                    bucketName, objectRef, pipe.Writer.AsStream(), cancellationToken: cancellationToken);
+                await pipe.Writer.CompleteAsync();
+            }
+            catch (Exception ex)
+            {
+                await pipe.Writer.CompleteAsync(ex);
+            }
+        });
+
+        return Task.FromResult<Stream>(pipe.Reader.AsStream());
     }
 
     public async Task DeleteAsync(string jobId, string objectRef, CancellationToken cancellationToken = default)

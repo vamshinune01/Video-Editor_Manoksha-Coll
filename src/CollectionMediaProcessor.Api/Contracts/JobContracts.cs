@@ -13,8 +13,12 @@ public sealed record ImageResponse(
     double PositionY,
     double FontSize,
     string TextColor,
+    string? BackgroundColor,
     string FontWeight,
-    string Status)
+    string Status,
+    bool IsVideo,
+    double? TrimStartSeconds,
+    double? TrimEndSeconds)
 {
     public static ImageResponse From(PipelineImage image) => new(
         image.ImageId,
@@ -27,8 +31,12 @@ public sealed record ImageResponse(
         image.PositionY,
         image.FontSize,
         image.TextColor,
+        image.BackgroundColor,
         image.FontWeight,
-        image.Status.ToString());
+        image.Status.ToString(),
+        image.IsVideo,
+        image.TrimStartSeconds,
+        image.TrimEndSeconds);
 }
 
 public sealed record JobResponse(
@@ -58,6 +66,9 @@ public sealed record UpdateImageMetadataRequest(
     double? PositionY,
     double? FontSize,
     string? TextColor,
+    string? BackgroundColor,
     string? FontWeight,
     int? Order,
-    string? Status);
+    string? Status,
+    double? TrimStartSeconds = null,
+    double? TrimEndSeconds = null);
