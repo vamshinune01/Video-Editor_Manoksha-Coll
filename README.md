@@ -152,7 +152,15 @@ timing isn't guaranteed to be prompt, and doesn't touch the GCS object at all).
 
 Deployed to Cloud Run in `us-central1` via the repo's `Dockerfile` (Debian-based .NET 8 runtime
 image with `ffmpeg` and `fonts-dejavu-core` installed — no drawtext/fontconfig dependency needed
-per the note above). Build/push/deploy:
+per the note above).
+
+**Use `./scripts/deploy.sh <version>` to deploy** (e.g. `./scripts/deploy.sh v6`) — it builds,
+pushes, and deploys in one step, and always re-pins the scaling flags below explicitly. Do not
+deploy with a bare `gcloud run deploy` that omits them: Cloud Run deploy flags are sticky, so
+leaving `--min-instances` off just carries over whatever the previous revision had. That's
+exactly how this service once ended up stuck at `--min-instances=1` (billed 24/7 for weeks)
+despite this doc always having said `0` — see git history for the incident. The script is the
+single source of truth now; the equivalent raw commands, for reference only, are:
 
 ```bash
 docker buildx build --platform linux/amd64 \
@@ -163,10 +171,13 @@ gcloud run deploy collection-media-processor \
   --image=us-central1-docker.pkg.dev/project-aa5a50e0-6519-47f7-b94/collection-media-processor/api:vN \
   --region=us-central1 \
   --service-account=cmp-cloud-run@project-aa5a50e0-6519-47f7-b94.iam.gserviceaccount.com \
-  --set-env-vars="GOOGLE_CLOUD_PROJECT=project-aa5a50e0-6519-47f7-b94,GCS_BUCKET_NAME=project-aa5a50e0-6519-47f7-b94-temp-videos,API_KEY=<value>" \
   --cpu=2 --memory=4Gi --no-cpu-throttling --min-instances=0 --max-instances=2 --timeout=300 \
   --allow-unauthenticated
 ```
+
+(`GOOGLE_CLOUD_PROJECT`, `GCS_BUCKET_NAME`, and `API_KEY` are already set on the live service and
+carry over automatically — no need to repeat `--set-env-vars` on routine deploys. Only pass it
+again if one of those three actually needs to change.)
 
 Notes on choices made here:
 
@@ -180,6 +191,9 @@ Notes on choices made here:
 - **`--min-instances=0`** (scale-to-zero) was chosen over `--min-instances=1` to avoid a
   continuous baseline cost, accepting a small risk that a render could theoretically be cut
   short if the instance is recycled between the `202` and completion. Revisit under real load.
+  This flag got silently dropped once already (a deploy without it carried forward a stale
+  `min-instances=1` from earlier cold-start testing, running up a real multi-week bill) — always
+  deploy via `./scripts/deploy.sh`, which re-asserts it every time, rather than a manual command.
 - **`--max-instances=2`** — right-sized for a 2-person home-business tool; no need for Cloud
   Run's default higher headroom when concurrent usage will realistically never exceed 2.
 - **`--allow-unauthenticated` is intentional and safe here** — Cloud Run's own IAM layer stays
